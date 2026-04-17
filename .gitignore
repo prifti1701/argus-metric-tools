@@ -1,2 +1,9 @@
 .env
 .venv/
+argus.egg-info/
+build/
+argus.db
+argus.db-shm
+argus.db-wal
+__pycache__/
+.DS_Store

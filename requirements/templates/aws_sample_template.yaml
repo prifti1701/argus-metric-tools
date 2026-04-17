@@ -1,0 +1,132 @@
+schema_version: "1.0"
+name: aws-webapi-template
+description: >
+  Minimal, composable AWS template for a web API (API Gateway + Lambda) and a
+  backing database. This template demonstrates multi-region support,
+  metric mappings, collector configuration, basic aggregation, and alerts.
+
+platform: aws
+regions:
+  - us-east-1
+  - us-west-2
+
+resources:
+  - id: api
+    type: api_gateway
+    properties:
+      api_id: "{{api_id}}"       # required when applying the template
+    metrics:
+      - id: request_count
+        collector: cloudwatch
+        namespace: "AWS/ApiGateway"
+        metric_name: "Count"
+        statistic: Sum
+        period_seconds: 60
+
+      - id: latency
+        collector: cloudwatch
+        namespace: "AWS/ApiGateway"
+        metric_name: "Latency"
+        extended_statistics: ["p95", "p99"]
+        period_seconds: 60
+
+      - id: error_4xx
+        collector: cloudwatch
+        namespace: "AWS/ApiGateway"
+        metric_name: "4XXError"
+        statistic: Sum
+        period_seconds: 60
+
+      - id: error_5xx
+        collector: cloudwatch
+        namespace: "AWS/ApiGateway"
+        metric_name: "5XXError"
+        statistic: Sum
+        period_seconds: 60
+
+  - id: lambda
+    type: lambda
+    properties:
+      function_name: "{{function_name}}"
+    metrics:
+      - id: invocation_count
+        collector: cloudwatch
+        namespace: "AWS/Lambda"
+        metric_name: "Invocations"
+        statistic: Sum
+        period_seconds: 60
+
+      - id: errors
+        collector: cloudwatch
+        namespace: "AWS/Lambda"
+        metric_name: "Errors"
+        statistic: Sum
+        period_seconds: 60
+
+      - id: duration_p95
+        collector: cloudwatch
+        namespace: "AWS/Lambda"
+        metric_name: "Duration"
+        extended_statistics: ["p95"]
+        period_seconds: 60
+
+  - id: db
+    type: rds
+    properties:
+      db_identifier: "{{db_identifier}}"
+    metrics:
+      - id: cpu_utilization
+        collector: cloudwatch
+        namespace: "AWS/RDS"
+        metric_name: "CPUUtilization"
+        statistic: Average
+        period_seconds: 60
+
+      - id: free_storage
+        collector: cloudwatch
+        namespace: "AWS/RDS"
+        metric_name: "FreeStorageSpace"
+        statistic: Average
+        period_seconds: 300
+
+collectors:
+  - name: cloudwatch_default
+    type: cloudwatch
+    settings:
+      assume_role: "{{observer_role_arn}}"   # role the observer will assume to read metrics
+      region_placeholder: "{region}"
+      polling_interval_seconds: 60
+
+aggregation:
+  - id: cross_region_request_sum
+    description: "Total request volume across all configured regions"
+    expression: "sum(resources.api.metrics.request_count across regions)"
+
+alerts:
+  - id: api_5xx_rate_high
+    description: "High 5xx error rate for API"
+    resource: api
+    metric: error_5xx
+    condition:
+      type: rate
+      window_seconds: 300
+      threshold: 0.05   # 5% error rate
+      comparator: ">"
+    actions:
+      - notify: pagerduty
+        severity: critical
+
+metadata:
+  examples:
+    - fill_values:
+        api_id: "abcd1234"
+        function_name: "orders-handler-prod"
+        db_identifier: "orders-db-prod"
+        observer_role_arn: "arn:aws:iam::123456789012:role/ObserverReadRole"
+
+# Notes:
+# - Placeholders in double-curly braces ({{ }}) must be provided when applying the
+#   template. The template renderer should replace {region} in collector settings
+#   with each target region when provisioning collectors.
+# - The "expression" field under aggregation is illustrative; real implementations
+#   should use a formal expression language or reference mechanism.
