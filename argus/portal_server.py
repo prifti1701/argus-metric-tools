@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 import os
 import json
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -76,6 +78,35 @@ def create_portal_app(
     app.state.db_path = db_path
     app.state.config_path = config_path
     app.state.dry_run = dry_run
+
+    def _start_log_fetcher() -> None:
+        interval_seconds = int(os.environ.get("ARGUS_LOG_FETCH_INTERVAL_SECONDS", "300"))
+
+        try:
+            from scripts.fetch_frontend_logs import main as fetch_logs
+        except Exception as e:
+            logger.warning("portal_log_fetch_import_failed", error=str(e))
+            return
+
+        def _fetch_logs_periodically() -> None:
+            while True:
+                try:
+                    fetch_logs()
+                except Exception as e:
+                    logger.warning("portal_log_fetch_failed", error=str(e))
+                time.sleep(interval_seconds)
+
+        thread = threading.Thread(target=_fetch_logs_periodically, daemon=True, name="argus-log-fetcher")
+        thread.start()
+        app.state.log_fetch_thread = thread
+        logger.info("portal_log_fetch_started", interval_seconds=interval_seconds)
+
+    @app.on_event("startup")
+    def _on_startup() -> None:
+        # Avoid spawning duplicate threads if startup is called multiple times.
+        if getattr(app.state, "log_fetch_thread", None):
+            return
+        _start_log_fetcher()
 
     web_dir = Path(__file__).resolve().parent / "portal" / "web"
     index_html = web_dir / "index.html"
